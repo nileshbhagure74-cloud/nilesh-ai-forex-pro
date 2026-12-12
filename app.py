@@ -176,7 +176,7 @@ theme:"dark",
 style:"1",
 locale:"en",
 container_id:"tvchart",
-allow_symbol_change:true
+allow_symbol_change:false,
 });
 
 }
