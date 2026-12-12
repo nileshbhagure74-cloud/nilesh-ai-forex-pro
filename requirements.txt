@@ -1,7 +1,6 @@
-
-Flask
-gunicorn
-requests
-yfinance
-pandas
-numpy
+Flask>=3.0,<4
+gunicorn>=21.2,<24
+requests>=2.31,<3
+yfinance>=0.2.50
+pandas>=2.1
+numpy>=1.26
