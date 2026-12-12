@@ -1,25 +1,26 @@
 import os
+import logging
 from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
-import requests
 import yfinance as yf
 from flask import Flask, jsonify, render_template_string, request
 
 app = Flask(__name__)
+logging.basicConfig(level=logging.INFO)
 
 SYMBOLS = {
-    "GC=F": "Gold XAUUSD (Futures Proxy)",
-    "SI=F": "Silver XAGUSD (Futures Proxy)",
-    "EURUSD=X": "EUR/USD",
-    "GBPUSD=X": "GBP/USD",
-    "USDJPY=X": "USD/JPY",
-    "AUDUSD=X": "AUD/USD",
-    "USDCHF=X": "USD/CHF",
-    "USDCAD=X": "USD/CAD",
-    "BTC-USD": "Bitcoin",
-    "ETH-USD": "Ethereum"
+    "GC=F": {"name": "Gold (Futures Proxy)", "tv": "COMEX:GC1!"},
+    "SI=F": {"name": "Silver (Futures Proxy)", "tv": "COMEX:SI1!"},
+    "EURUSD=X": {"name": "EUR/USD", "tv": "OANDA:EURUSD"},
+    "GBPUSD=X": {"name": "GBP/USD", "tv": "OANDA:GBPUSD"},
+    "USDJPY=X": {"name": "USD/JPY", "tv": "OANDA:USDJPY"},
+    "AUDUSD=X": {"name": "AUD/USD", "tv": "OANDA:AUDUSD"},
+    "USDCHF=X": {"name": "USD/CHF", "tv": "OANDA:USDCHF"},
+    "USDCAD=X": {"name": "USD/CAD", "tv": "OANDA:USDCAD"},
+    "BTC-USD": {"name": "Bitcoin", "tv": "BINANCE:BTCUSDT"},
+    "ETH-USD": {"name": "Ethereum", "tv": "BINANCE:ETHUSDT"},
 }
 
 TIMEFRAMES = {
@@ -27,284 +28,523 @@ TIMEFRAMES = {
     "15m": ("15m", "30d"),
     "1h": ("1h", "730d"),
     "4h": ("1h", "730d"),
-    "1d": ("1d", "5y")
+    "1d": ("1d", "5y"),
 }
 
-HTML = """
+HTML = r"""
 <!DOCTYPE html>
 <html>
 <head>
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NILESH AI FOREX PRO ULTRA V3</title>
+<title>NILESH AI FOREX TRADING PRO ULTRA V4</title>
 <script src="https://s3.tradingview.com/tv.js"></script>
 
 <style>
-*{box-sizing:border-box}
-body{margin:0;background:#07111f;color:white;font-family:Arial}
-header{text-align:center;background:#10243b;padding:20px}
-h1{color:#00e5ff}
-main{max-width:950px;margin:auto;padding:12px}
-.card{background:#102238;padding:16px;border-radius:13px;margin:14px 0}
-h2{color:#00d9ee;font-size:19px}
-select,input,button{width:100%;padding:13px;margin:6px 0;border-radius:8px;border:0;font-size:15px}
-select,input{background:#edf4fa;color:#111}
-button{background:#00c7dc;color:#00131a;font-weight:bold}
-.out{white-space:pre-wrap;line-height:1.6;font-size:14px}
-#tvchart{height:420px}
-.chat{height:220px;overflow:auto;background:#071522;padding:12px;white-space:pre-wrap}
-.note{font-size:12px;color:#a9bfd3;line-height:1.5}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-@media(max-width:600px){.grid{grid-template-columns:1fr}}
+body{
+margin:0;
+background:#080d18;
+color:white;
+font-family:Arial;
+}
+.wrap{
+max-width:1100px;
+margin:auto;
+padding:15px;
+}
+.card{
+background:#111b2c;
+border:1px solid #24334c;
+border-radius:15px;
+padding:15px;
+margin-top:12px;
+}
+h1{font-size:22px}
+select,button{
+width:100%;
+padding:13px;
+margin-top:8px;
+border-radius:9px;
+background:#0a1423;
+color:white;
+border:1px solid #344866;
+font-size:15px;
+}
+button{
+background:#1768d2;
+font-weight:bold;
+}
+.secondary{background:#26364e}
+.grid{
+display:grid;
+grid-template-columns:repeat(auto-fit,minmax(230px,1fr));
+gap:12px;
+}
+.signal{
+font-size:27px;
+font-weight:bold;
+}
+.buy{color:#20d39a}
+.sell{color:#ff647c}
+.wait{color:#ffc857}
+.stat{
+font-size:20px;
+font-weight:bold;
+margin-top:5px;
+}
+.small{
+font-size:12px;
+color:#9eacc2;
+line-height:1.5;
+}
+#tvchart{
+height:380px;
+margin-top:10px;
+}
+#report{
+white-space:pre-wrap;
+line-height:1.6;
+}
+.alert{
+padding:10px;
+border-bottom:1px solid #24334c;
+}
 </style>
 </head>
 
 <body>
-
-<header>
-<h1>⚡ NILESH AI</h1>
-<b>FOREX TRADING PRO ULTRA V3</b>
-<p>SMC • ICT • Liquidity • Market Structure • AI</p>
-</header>
-
-<main>
+<div class="wrap">
 
 <div class="card">
-<h2>📊 MARKET ANALYSIS</h2>
+<h1>⚡ NILESH AI FOREX TRADING PRO ULTRA V4</h1>
+<div class="small">
+SMC • ICT • Liquidity • Market Structure • Trade Alerts
+</div>
+<p id="status">Scanner stopped</p>
+</div>
 
-<label>Choose Market</label>
+<div class="grid">
+
+<div class="card">
+
+<label>SELECT MARKET</label>
+
 <select id="symbol">
-{% for s,n in symbols.items() %}
-<option value="{{s}}">{{n}}</option>
+{% for s,item in symbols.items() %}
+<option value="{{s}}">{{item.name}}</option>
 {% endfor %}
 </select>
 
-<label>Timeframe</label>
-<select id="tf">
+<label>TIMEFRAME</label>
+
+<select id="timeframe">
 <option value="5m">5 Minutes</option>
-<option value="15m">15 Minutes</option>
+<option value="15m" selected>15 Minutes</option>
 <option value="1h">1 Hour</option>
-<option value="4h">4 Hours Synthetic</option>
-<option value="1d">Daily</option>
+<option value="4h">4 Hours (Synthetic)</option>
+<option value="1d">1 Day</option>
 </select>
 
-<button onclick="analyze()">⚡ ANALYZE MARKET</button>
-<div id="analysis" class="out">Analysis will appear here.</div>
+<button id="analyzeBtn" onclick="analyzeNow()">
+⚡ ANALYZE MARKET
+</button>
+
+<button class="secondary" onclick="startScanner()">
+▶ START AUTO SCANNER
+</button>
+
+<button class="secondary" onclick="stopScanner()">
+■ STOP SCANNER
+</button>
+
+<button class="secondary" onclick="enableNotifications()">
+🔔 ENABLE NOTIFICATIONS
+</button>
+
+<button class="secondary" onclick="testAlarm()">
+🔊 TEST ALARM
+</button>
+
+<p class="small">
+Keep this page open for automatic scanning and sound alerts.
+</p>
+
 </div>
 
 <div class="card">
-<h2>📈 TRADINGVIEW CHART</h2>
+
+<h3>LIVE MARKET RESULT</h3>
+
+<div id="signal" class="signal wait">
+WAIT / NO TRADE
+</div>
+
+<div class="small">Latest available price</div>
+<div id="price" class="stat">—</div>
+
+<div class="grid">
+<div>
+<div class="small">Confidence</div>
+<div id="confidence" class="stat">—</div>
+</div>
+
+<div>
+<div class="small">Risk Reward</div>
+<div id="rr" class="stat">—</div>
+</div>
+</div>
+
+<p id="updated" class="small">Not analyzed</p>
+
+</div>
+
+<div class="card">
+
+<h3>TRADE SETUP</h3>
+
+<div class="grid">
+<div>Entry <div id="entry" class="stat">—</div></div>
+<div>Stop Loss <div id="sl" class="stat">—</div></div>
+<div>Target 1 <div id="tp1" class="stat">—</div></div>
+<div>Target 2 <div id="tp2" class="stat">—</div></div>
+</div>
+
+<p id="reason" class="small"></p>
+
+</div>
+</div>
+
+<div class="card">
+<h3>📊 TRADINGVIEW LIVE CHART</h3>
 <div id="tvchart"></div>
 </div>
 
-<div class="card">
-<h2>🔎 MARKET SCANNER</h2>
-<button onclick="scan()">SCAN MARKETS</button>
-<div id="scanner" class="out"></div>
-</div>
+<div class="grid">
 
 <div class="card">
-<h2>🧮 RISK CALCULATOR</h2>
-<input id="balance" type="number" value="1000" placeholder="Account Balance">
-<input id="riskpct" type="number" value="1" placeholder="Risk Percentage">
-<button onclick="riskCalc()">CALCULATE RISK</button>
-<div id="riskout" class="out"></div>
+<h3>MARKET ANALYSIS REPORT</h3>
+<div id="report">Press Analyze Market.</div>
 </div>
 
 <div class="card">
-<h2>🤖 NILESH AI FOREX CHAT</h2>
-<div class="chat" id="chatlog">
-Namaste! Main NILESH AI hoon.
-Aap Forex, SMC, ICT aur trading ke sawal pooch sakte hain.
+<h3>🔔 NOTIFICATION HISTORY</h3>
+<div id="alerts">No alerts yet.</div>
 </div>
 
-<input id="question" placeholder="Ask your Forex question">
-<button onclick="sendChat()">SEND MESSAGE</button>
 </div>
 
-<div class="card">
-<h2>📒 TRADE JOURNAL</h2>
-<input id="jpair" placeholder="Currency Pair">
-<select id="jresult">
-<option>WIN</option>
-<option>LOSS</option>
-<option>BREAKEVEN</option>
-</select>
-<input id="jnotes" placeholder="Trade Notes">
-<button onclick="addTrade()">SAVE TRADE</button>
-<div id="journal" class="out"></div>
+<div class="card small">
+Educational screening tool only. Market data may be delayed.
+SMC/ICT calculations are simplified approximations.
+No automatic orders are placed. Test on a demo account first.
+No profit is guaranteed.
 </div>
 
-<div class="card note">
-<b>IMPORTANT:</b>
-This application is for educational analysis.
-No guaranteed profits.
-Always verify market data and chart confirmations.
-Use demo trading before risking real money.
 </div>
-
-</main>
 
 <script>
 
-let journal=[];
+const tvMap = {{ tv_map|tojson }};
 
-const tvMap={
-"GC=F":"COMEX:GC1!",
-"SI=F":"COMEX:SI1!",
-"EURUSD=X":"OANDA:EURUSD",
-"GBPUSD=X":"OANDA:GBPUSD",
-"USDJPY=X":"OANDA:USDJPY",
-"AUDUSD=X":"OANDA:AUDUSD",
-"USDCHF=X":"OANDA:USDCHF",
-"USDCAD=X":"OANDA:USDCAD",
-"BTC-USD":"BINANCE:BTCUSDT",
-"ETH-USD":"BINANCE:ETHUSDT"
-};
+let scannerTimer = null;
+let lastAlertKey = "";
+let audioCtx = null;
 
 function loadChart(){
 
-let s=document.getElementById("symbol").value;
+let s = document.getElementById("symbol").value;
 
-document.getElementById("tvchart").innerHTML="";
+document.getElementById("tvchart").innerHTML = "";
+
+if(typeof TradingView === "undefined"){
+document.getElementById("tvchart").innerText =
+"TradingView chart could not load.";
+return;
+}
 
 new TradingView.widget({
 autosize:true,
-symbol:tvMap[s],
+symbol:tvMap[s] || "COMEX:GC1!",
 interval:"15",
 timezone:"Asia/Kolkata",
 theme:"dark",
 style:"1",
 locale:"en",
 container_id:"tvchart",
-allow_symbol_change:false,
+allow_symbol_change:false
 });
 
 }
 
-document.getElementById("symbol").addEventListener("change",loadChart);
+document.getElementById("symbol")
+.addEventListener("change",loadChart);
 
 loadChart();
 
-async function analyze(){
+function fmt(v){
 
-let box=document.getElementById("analysis");
-
-box.innerText="Analysing market...";
-
-try{
-
-let r=await fetch("/analyze",{
-method:"POST",
-headers:{"Content-Type":"application/json"},
-body:JSON.stringify({
-symbol:document.getElementById("symbol").value,
-timeframe:document.getElementById("tf").value
-})
-});
-
-let j=await r.json();
-
-box.innerText=j.result||j.error;
-
-}catch(e){
-
-box.innerText="Connection error";
-
+if(v===null || v===undefined || v===""){
+return "—";
 }
 
-}
-
-async function scan(){
-
-let box=document.getElementById("scanner");
-
-box.innerText="Scanning...";
-
-let r=await fetch("/scan");
-
-let j=await r.json();
-
-box.innerText=j.result||j.error;
-
-}
-
-async function sendChat(){
-
-let q=document.getElementById("question").value.trim();
-
-if(!q)return;
-
-let box=document.getElementById("chatlog");
-
-box.innerText+="\\n\\nYOU: "+q+"\\nNILESH AI: Thinking...";
-
-document.getElementById("question").value="";
-
-try{
-
-let r=await fetch("/chat",{
-method:"POST",
-headers:{"Content-Type":"application/json"},
-body:JSON.stringify({message:q})
-});
-
-let j=await r.json();
-
-box.innerText+="\\n"+(j.reply||j.error);
-
-box.scrollTop=box.scrollHeight;
-
-}catch(e){
-
-box.innerText+="\\nConnection error";
-
-}
-
-}
-
-function riskCalc(){
-
-let b=Number(document.getElementById("balance").value);
-
-let p=Number(document.getElementById("riskpct").value);
-
-if(b<=0||p<=0||p>5){
-
-document.getElementById("riskout").innerText="Enter valid values. Risk must be 0.1% to 5%.";
-
-return;
-
-}
-
-document.getElementById("riskout").innerText=
-"Maximum risk amount: "+(b*p/100).toFixed(2);
-
-}
-
-function addTrade(){
-
-let pair=document.getElementById("jpair").value;
-
-if(!pair)return;
-
-journal.push(
-pair+" | "+
-document.getElementById("jresult").value+" | "+
-document.getElementById("jnotes").value
+return Number(v).toLocaleString(
+undefined,
+{maximumFractionDigits:5}
 );
 
-document.getElementById("journal").innerText=journal.join("\\n");
+}
+
+function beep(){
+
+try{
+
+audioCtx = audioCtx ||
+new (window.AudioContext || window.webkitAudioContext)();
+
+if(audioCtx.state==="suspended"){
+audioCtx.resume();
+}
+
+[0,1,2].forEach((n)=>{
+
+let o = audioCtx.createOscillator();
+let g = audioCtx.createGain();
+
+o.connect(g);
+g.connect(audioCtx.destination);
+
+o.frequency.value = n===1 ? 880 : 660;
+
+g.gain.setValueAtTime(
+0.0001,
+audioCtx.currentTime+n*0.22
+);
+
+g.gain.exponentialRampToValueAtTime(
+0.22,
+audioCtx.currentTime+n*0.22+0.02
+);
+
+g.gain.exponentialRampToValueAtTime(
+0.0001,
+audioCtx.currentTime+n*0.22+0.18
+);
+
+o.start(audioCtx.currentTime+n*0.22);
+o.stop(audioCtx.currentTime+n*0.22+0.2);
+
+});
+
+}catch(e){
+
+console.log("Sound unavailable",e);
+
+}
+
+}
+
+function testAlarm(){
+
+beep();
+addAlert("TEST ALARM","Alarm is working.");
+
+}
+
+async function enableNotifications(){
+
+if(!("Notification" in window)){
+alert("Browser does not support notifications.");
+return;
+}
+
+let p = await Notification.requestPermission();
+
+alert(
+p==="granted"
+?"Notifications enabled."
+:"Permission not granted."
+);
+
+}
+
+function addAlert(title,body){
+
+let box = document.getElementById("alerts");
+
+if(box.innerText==="No alerts yet."){
+box.innerHTML="";
+}
+
+let d = document.createElement("div");
+
+d.className="alert";
+
+d.innerHTML =
+"<b>"+title+"</b><br>"+
+body+"<br>"+
+new Date().toLocaleString();
+
+box.prepend(d);
+
+if(box.children.length>30){
+box.lastChild.remove();
+}
+
+if(
+"Notification" in window &&
+Notification.permission==="granted"
+){
+
+try{
+new Notification(title,{body:body});
+}catch(e){}
+
+}
+
+}
+
+function renderResult(d){
+
+let sig = d.signal || "NO TRADE";
+
+let el = document.getElementById("signal");
+
+el.textContent=sig;
+
+el.className="signal "+
+(sig==="BUY"?"buy":
+sig==="SELL"?"sell":"wait");
+
+document.getElementById("price").textContent=fmt(d.price);
+
+document.getElementById("confidence").textContent=
+(d.confidence ?? "—")+"%";
+
+document.getElementById("rr").textContent=d.rr || "—";
+
+document.getElementById("entry").textContent=fmt(d.entry);
+
+document.getElementById("sl").textContent=fmt(d.stop_loss);
+
+document.getElementById("tp1").textContent=fmt(d.tp1);
+
+document.getElementById("tp2").textContent=fmt(d.tp2);
+
+document.getElementById("reason").textContent=d.reason || "";
+
+document.getElementById("updated").textContent=
+"Updated: "+(d.updated || new Date().toLocaleString());
+
+document.getElementById("report").textContent=d.report || "";
+
+if(sig==="BUY" || sig==="SELL"){
+
+const key=[d.symbol,d.timeframe,sig,d.entry].join("|");
+
+if(key!==lastAlertKey){
+
+lastAlertKey=key;
+
+beep();
+
+addAlert(
+sig+" SETUP: "+d.market_name,
+"Entry "+fmt(d.entry)+
+" | SL "+fmt(d.stop_loss)+
+" | TP1 "+fmt(d.tp1)+
+" | TP2 "+fmt(d.tp2)
+);
+
+}
+
+}
+
+}
+
+async function analyzeNow(){
+
+const btn=document.getElementById("analyzeBtn");
+
+btn.disabled=true;
+btn.textContent="ANALYZING...";
+
+try{
+
+const r=await fetch("/api/analyze",{
+
+method:"POST",
+
+headers:{
+"Content-Type":"application/json"
+},
+
+body:JSON.stringify({
+
+symbol:document.getElementById("symbol").value,
+
+timeframe:document.getElementById("timeframe").value
+
+})
+
+});
+
+const j=await r.json();
+
+if(!r.ok){
+throw new Error(j.error || "Analysis failed");
+}
+
+renderResult(j);
+
+}catch(e){
+
+document.getElementById("report").textContent=
+"ERROR: "+e.message;
+
+}finally{
+
+btn.disabled=false;
+btn.textContent="⚡ ANALYZE MARKET";
+
+}
+
+}
+
+function startScanner(){
+
+if(scannerTimer){
+clearInterval(scannerTimer);
+}
+
+document.getElementById("status").textContent=
+"Scanner running • checks every 60 seconds";
+
+analyzeNow();
+
+scannerTimer=setInterval(analyzeNow,60000);
+
+}
+
+function stopScanner(){
+
+if(scannerTimer){
+clearInterval(scannerTimer);
+}
+
+scannerTimer=null;
+
+document.getElementById("status").textContent=
+"Scanner stopped";
 
 }
 
 </script>
-
 </body>
 </html>
 """
 
 
-def get_data(symbol, timeframe):
+def fetch_data(symbol, timeframe):
 
     interval, period = TIMEFRAMES[timeframe]
 
@@ -313,350 +553,346 @@ def get_data(symbol, timeframe):
         period=period,
         interval=interval,
         progress=False,
-        auto_adjust=True
+        auto_adjust=True,
+        threads=False
     )
 
-    if df.empty:
-        raise ValueError("Market data unavailable.")
+    if df is None or df.empty:
+        raise RuntimeError(
+            "Market data unavailable. Yahoo Finance may be delayed."
+        )
 
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
 
-    df = df.dropna()
+    needed = ["Open", "High", "Low", "Close"]
+
+    if not all(c in df.columns for c in needed):
+        raise RuntimeError("Market data is missing OHLC columns.")
+
+    df = df[needed].dropna().copy()
 
     if timeframe == "4h":
 
         df = df.resample("4h").agg({
-            "Open": "first",
-            "High": "max",
-            "Low": "min",
-            "Close": "last",
-            "Volume": "sum"
+            "Open":"first",
+            "High":"max",
+            "Low":"min",
+            "Close":"last"
         }).dropna()
 
-    if len(df) < 55:
-        raise ValueError("Not enough market candles.")
+    if len(df) < 60:
+        raise RuntimeError("Not enough candles for analysis.")
 
     return df
 
 
-def market_analysis(symbol, timeframe):
+def ema(series, span):
 
-    df = get_data(symbol, timeframe)
+    return series.ewm(
+        span=span,
+        adjust=False
+    ).mean()
 
-    close = df["Close"]
-    high = df["High"]
-    low = df["Low"]
 
-    ema20 = close.ewm(span=20).mean()
-    ema50 = close.ewm(span=50).mean()
+def rsi(series, period=14):
 
-    delta = close.diff()
+    delta = series.diff()
 
-    gain = delta.clip(lower=0).rolling(14).mean()
-    loss = -delta.clip(upper=0).rolling(14).mean()
+    gain = delta.clip(lower=0).ewm(
+        alpha=1/period,
+        adjust=False
+    ).mean()
+
+    loss = (-delta.clip(upper=0)).ewm(
+        alpha=1/period,
+        adjust=False
+    ).mean()
 
     rs = gain / loss.replace(0, np.nan)
 
-    rsi = float((100-(100/(1+rs))).iloc[-1])
+    return (100 - 100/(1+rs)).fillna(50)
 
-    price = float(close.iloc[-1])
-    e20 = float(ema20.iloc[-1])
-    e50 = float(ema50.iloc[-1])
 
-    recent_high = float(high.iloc[-21:-1].max())
-    recent_low = float(low.iloc[-21:-1].min())
+def analyze_frame(df):
 
-    current_high = float(high.iloc[-1])
-    current_low = float(low.iloc[-1])
-    current_close = float(close.iloc[-1])
+    c = df["Close"]
+    h = df["High"]
+    l = df["Low"]
 
-    bullish_sweep = (
-        current_low < recent_low and
-        current_close > recent_low
+    e20 = float(ema(c,20).iloc[-1])
+    e50 = float(ema(c,50).iloc[-1])
+
+    rv = float(rsi(c).iloc[-1])
+    price = float(c.iloc[-1])
+
+    ranges = pd.concat([
+        h-l,
+        (h-c.shift()).abs(),
+        (l-c.shift()).abs()
+    ],axis=1)
+
+    atr = float(
+        ranges.max(axis=1).rolling(14).mean().iloc[-1]
     )
 
-    bearish_sweep = (
-        current_high > recent_high and
-        current_close < recent_high
+    if not np.isfinite(atr) or atr <= 0:
+        atr = max(price*0.001,0.0001)
+
+    prior_high = float(h.iloc[-21:-1].max())
+    prior_low = float(l.iloc[-21:-1].min())
+
+    recent_high = float(h.iloc[-6:-1].max())
+    recent_low = float(l.iloc[-6:-1].min())
+
+    sweep_low = float(l.iloc[-1]) < prior_low and price > prior_low
+    sweep_high = float(h.iloc[-1]) > prior_high and price < prior_high
+
+    bos_up = price > recent_high
+    bos_down = price < recent_low
+
+    bull_fvg = float(l.iloc[-1]) > float(h.iloc[-3])
+    bear_fvg = float(h.iloc[-1]) < float(l.iloc[-3])
+
+    trend = (
+        "BULLISH"
+        if e20 > e50 and price > e20
+        else "BEARISH"
+        if e20 < e50 and price < e20
+        else "MIXED"
     )
 
-    bullish_bos = current_close > recent_high
-    bearish_bos = current_close < recent_low
-
-    bullish_fvg = float(low.iloc[-1]) > float(high.iloc[-3])
-    bearish_fvg = float(high.iloc[-1]) < float(low.iloc[-3])
-
-    bullish_trend = price > e20 > e50
-    bearish_trend = price < e20 < e50
-
-    bullish_score = sum([
-        bullish_trend,
-        bullish_sweep,
-        bullish_bos,
-        bullish_fvg,
-        50 < rsi < 70
+    bull_score = sum([
+        trend == "BULLISH",
+        rv > 50 and rv < 72,
+        sweep_low,
+        bos_up,
+        bull_fvg
     ])
 
-    bearish_score = sum([
-        bearish_trend,
-        bearish_sweep,
-        bearish_bos,
-        bearish_fvg,
-        30 < rsi < 50
+    bear_score = sum([
+        trend == "BEARISH",
+        rv < 50 and rv > 28,
+        sweep_high,
+        bos_down,
+        bear_fvg
     ])
 
-    signal = "NO TRADE — WAIT FOR CONFIRMATION"
+    return {
+        "price":price,
+        "ema20":e20,
+        "ema50":e50,
+        "rsi":rv,
+        "atr":atr,
+        "trend":trend,
+        "sweep_low":bool(sweep_low),
+        "sweep_high":bool(sweep_high),
+        "bos_up":bool(bos_up),
+        "bos_down":bool(bos_down),
+        "bull_fvg":bool(bull_fvg),
+        "bear_fvg":bool(bear_fvg),
+        "bull_score":int(bull_score),
+        "bear_score":int(bear_score)
+    }
 
-    if (
-        bullish_score >= 4 and
-        bullish_trend and
-        (bullish_sweep or bullish_bos)
-    ):
 
-        signal = "BULLISH BIAS — WAIT FOR ENTRY CONFIRMATION"
+def make_analysis(symbol,timeframe):
 
-    elif (
-        bearish_score >= 4 and
-        bearish_trend and
-        (bearish_sweep or bearish_bos)
-    ):
+    df = fetch_data(symbol,timeframe)
 
-        signal = "BEARISH BIAS — WAIT FOR ENTRY CONFIRMATION"
+    x = analyze_frame(df)
 
-    report = f"""
-⚡ NILESH AI MARKET REPORT
+    htf_tf = (
+        "1h" if timeframe in ("5m","15m")
+        else "1d"
+    )
 
-Symbol: {symbol}
-Timeframe: {timeframe}
+    htf = analyze_frame(fetch_data(symbol,htf_tf))
 
-Last Available Price: {price:.5f}
+    price = x["price"]
+    atr = x["atr"]
 
-EMA 20: {e20:.5f}
-EMA 50: {e50:.5f}
-RSI 14: {rsi:.2f}
+    signal = "NO TRADE"
 
-Recent High: {recent_high:.5f}
-Recent Low: {recent_low:.5f}
+    entry = None
+    sl = None
+    tp1 = None
+    tp2 = None
 
-------------------------
-SMC / ICT SCREEN
-------------------------
+    confidence = 0
+    rr = "—"
 
-Trend: {"BULLISH" if bullish_trend else "BEARISH" if bearish_trend else "MIXED"}
+    buy_confirm = (
+        x["bull_score"] >= 4
+        and x["trend"] == "BULLISH"
+        and htf["trend"] == "BULLISH"
+        and (x["sweep_low"] or x["bos_up"])
+    )
 
-Liquidity:
-{"Possible Sell-side Sweep" if bullish_sweep else "Possible Buy-side Sweep" if bearish_sweep else "No clear sweep"}
+    sell_confirm = (
+        x["bear_score"] >= 4
+        and x["trend"] == "BEARISH"
+        and htf["trend"] == "BEARISH"
+        and (x["sweep_high"] or x["bos_down"])
+    )
 
-Structure:
-{"Possible Bullish BOS" if bullish_bos else "Possible Bearish BOS" if bearish_bos else "No breakout"}
+    if buy_confirm and not sell_confirm:
 
-FVG:
-{"Possible Bullish FVG" if bullish_fvg else "Possible Bearish FVG" if bearish_fvg else "Not detected"}
+        signal = "BUY"
 
-Bullish Score: {bullish_score}/5
-Bearish Score: {bearish_score}/5
+        entry = price
+        sl = price - 1.5*atr
+        tp1 = price + 2*atr
+        tp2 = price + 3*atr
 
-------------------------
-FINAL MARKET BIAS
-------------------------
+        confidence = min(95,68+3*x["bull_score"])
+        rr = "1:1.33 / 1:2.00"
 
-{signal}
+    elif sell_confirm and not buy_confirm:
 
-This is a simplified technical screening.
-It is not a confirmed institutional SMC/ICT setup.
-No guaranteed trading signal.
-"""
+        signal = "SELL"
 
-    return report
+        entry = price
+        sl = price + 1.5*atr
+        tp1 = price - 2*atr
+        tp2 = price - 3*atr
+
+        confidence = min(95,68+3*x["bear_score"])
+        rr = "1:1.33 / 1:2.00"
+
+    else:
+
+        confidence = min(
+            65,
+            35+max(x["bull_score"],x["bear_score"])*6
+        )
+
+    why = []
+
+    why.append("Current trend: "+x["trend"])
+
+    why.append(
+        "Higher timeframe trend: "+htf["trend"]
+    )
+
+    why.append(
+        "Liquidity sweep: "+
+        ("LOW" if x["sweep_low"]
+         else "HIGH" if x["sweep_high"]
+         else "NOT DETECTED")
+    )
+
+    why.append(
+        "Structure: "+
+        ("BULLISH BOS" if x["bos_up"]
+         else "BEARISH BOS" if x["bos_down"]
+         else "NOT DETECTED")
+    )
+
+    why.append(
+        "FVG: "+
+        ("BULLISH" if x["bull_fvg"]
+         else "BEARISH" if x["bear_fvg"]
+         else "NOT DETECTED")
+    )
+
+    why.append(
+        f"Bull score: {x['bull_score']}/5"
+    )
+
+    why.append(
+        f"Bear score: {x['bear_score']}/5"
+    )
+
+    if signal == "NO TRADE":
+        why.append("Confirmation conditions are not aligned.")
+
+    report = (
+        f"Market: {SYMBOLS[symbol]['name']}\n"
+        f"Symbol: {symbol}\n"
+        f"Timeframe: {timeframe}\n"
+        f"Price: {price:.6f}\n"
+        f"EMA20: {x['ema20']:.6f}\n"
+        f"EMA50: {x['ema50']:.6f}\n"
+        f"RSI14: {x['rsi']:.2f}\n"
+        f"Current trend: {x['trend']}\n"
+        f"Higher timeframe trend: {htf['trend']}\n"
+        + "\n".join(why)
+    )
+
+    return {
+        "symbol":symbol,
+        "market_name":SYMBOLS[symbol]["name"],
+        "timeframe":timeframe,
+        "signal":signal,
+        "price":price,
+        "entry":entry,
+        "stop_loss":sl,
+        "tp1":tp1,
+        "tp2":tp2,
+        "confidence":confidence,
+        "rr":rr,
+        "reason":" | ".join(why),
+        "report":report,
+        "updated":datetime.now(
+            timezone.utc
+        ).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+    }
 
 
 @app.route("/")
 def home():
 
+    tv_map = {
+        s:v["tv"]
+        for s,v in SYMBOLS.items()
+    }
+
     return render_template_string(
         HTML,
-        symbols=SYMBOLS
+        symbols=SYMBOLS,
+        tv_map=tv_map
     )
 
 
-@app.route("/analyze", methods=["POST"])
-def analyze():
+@app.route("/api/analyze",methods=["POST"])
+def api_analyze():
 
     data = request.get_json(silent=True) or {}
 
-    symbol = data.get("symbol", "GC=F")
-    timeframe = data.get("timeframe", "15m")
+    symbol = data.get("symbol","GC=F")
+    timeframe = data.get("timeframe","15m")
 
     if symbol not in SYMBOLS or timeframe not in TIMEFRAMES:
-
-        return jsonify(error="Invalid market or timeframe"), 400
+        return jsonify(error="Invalid market or timeframe."),400
 
     try:
 
-        result = market_analysis(symbol, timeframe)
-
-        return jsonify(result=result)
+        return jsonify(
+            make_analysis(symbol,timeframe)
+        )
 
     except Exception as e:
 
-        app.logger.exception("Analysis error")
+        app.logger.exception("Analysis failed")
 
-        return jsonify(error=str(e)), 500
-
-
-@app.route("/scan")
-def scan():
-
-    results = []
-
-    for symbol in [
-        "EURUSD=X",
-        "GBPUSD=X",
-        "USDJPY=X",
-        "GC=F"
-    ]:
-
-        try:
-
-            result = market_analysis(symbol, "1h")
-
-            bias = result.split("FINAL MARKET BIAS")[-1].strip()
-
-            results.append(symbol + ": " + bias)
-
-        except Exception:
-
-            results.append(symbol + ": DATA UNAVAILABLE")
-
-    return jsonify(
-        result="MARKET SCANNER\\n\\n" + "\\n\\n".join(results)
-    )
-
-
-@app.route("/chat", methods=["POST"])
-def chat():
-
-    data = request.get_json(silent=True) or {}
-
-    message = str(data.get("message", "")).strip()
-
-    if not message:
-
-        return jsonify(reply="Please enter a question.")
-
-    api_key = os.environ.get("GROQ_API_KEY", "").strip()
-
-    if not api_key:
-
-        return jsonify(
-            reply="GROQ_API_KEY missing. Add it in Render Environment."
-        )
-
-    model = os.environ.get(
-        "GROQ_MODEL",
-        "openai/gpt-oss-120b"
-    )
-
-    try:
-
-        response = requests.post(
-
-            "https://api.groq.com/openai/v1/chat/completions",
-
-            headers={
-                "Authorization": "Bearer " + api_key,
-                "Content-Type": "application/json"
-            },
-
-            json={
-
-                "model": model,
-
-                "messages": [
-
-                    {
-                        "role": "system",
-
-                        "content": """
-You are NILESH AI FOREX TRADING ASSISTANT.
-
-Teach Forex, SMC, ICT, liquidity, BOS, CHOCH,
-FVG, Order Blocks, risk management and trading psychology.
-
-Reply in Hindi, Marathi or English according to the user.
-
-Explain chart analysis step by step.
-
-Never invent live market prices.
-Never promise guaranteed profit.
-Never claim to see a chart unless image/data is supplied.
-Never force BUY or SELL.
-If confirmation is weak, recommend NO TRADE.
-
-Explain that all trading involves risk.
-"""
-                    },
-
-                    {
-                        "role": "user",
-                        "content": message
-                    }
-
-                ],
-
-                "temperature": 0.3,
-                "max_tokens": 1200
-
-            },
-
-            timeout=45
-
-        )
-
-        if not response.ok:
-
-            app.logger.error(
-                "Groq error: %s",
-                response.text[:1000]
-            )
-
-            return jsonify(
-                reply="Groq API error. Check Render logs, API key, model and account limits."
-            )
-
-        result = response.json()
-
-        answer = result["choices"][0]["message"]["content"]
-
-        return jsonify(reply=answer)
-
-    except requests.RequestException:
-
-        app.logger.exception("Groq connection failed")
-
-        return jsonify(
-            reply="AI connection failed. Please try again."
-        )
+        return jsonify(error=str(e)),503
 
 
 @app.route("/health")
 def health():
 
-    return jsonify({
-
-        "status": "online",
-
-        "app": "NILESH AI FOREX PRO ULTRA V3",
-
-        "time": datetime.now(timezone.utc).isoformat()
-
-    })
+    return jsonify(
+        status="ok",
+        app="NILESH AI FOREX TRADING PRO ULTRA V4"
+    )
 
 
 if __name__ == "__main__":
 
+    port = int(os.environ.get("PORT","5000"))
+
     app.run(
         host="0.0.0.0",
-        port=int(os.environ.get("PORT", 5000))
+        port=port
     )
