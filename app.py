@@ -264,7 +264,7 @@ return;
 
 new TradingView.widget({
 autosize:true,
-symbol:tvMap[s] || "COMEX:GC1!",
+symbol:tvMap[s] ||  "OANDA:XAUUSD",
 interval:"15",
 timezone:"Asia/Kolkata",
 theme:"dark",
